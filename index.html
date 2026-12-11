@@ -217,7 +217,7 @@ h1{margin:0;font-size:1.375rem;font-weight:800;letter-spacing:-.4px}
 .row .u{font-size:0.6875rem;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 .row .x{border:0;background:transparent;color:var(--faint);font-size:1.1875rem;padding:0 4px;flex:none}
-input[type=text],input[type=url],textarea{
+input[type=text],input[type=url],input[type=password],textarea{
   width:100%;background:var(--panel);border:1px solid var(--line);border-radius:11px;
   padding:11px 12px;font-size:0.9375rem;margin-bottom:8px}
 textarea{min-height:120px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.7812rem;line-height:1.5}
@@ -251,6 +251,7 @@ select.sel{width:100%;background:var(--panel);border:1px solid var(--line);
 .confirm .err-msg{margin-bottom:9px;font-size:0.8438rem;line-height:1.4}
 .confirm .btn.danger{background:var(--accent);color:#fff;border-color:var(--accent)}
 .err-msg{color:var(--accent);font-size:0.75rem;margin:0 0 8px}
+.enc-sum{margin:0 0 8px;font-size:0.8125rem;line-height:1.45;color:var(--dim)}
 .hd{width:8px;height:8px;border-radius:50%;flex:none;background:var(--faint)}
 .hd.ok{background:#4bd76d}
 .hd.bad{background:var(--accent)}
@@ -452,8 +453,9 @@ body.busy .chips{filter:saturate(.3)}
   feeds you fetch &mdash; but it's yours, so that is you and Cloudflare. The
   address holds your relay's key, so once saved the box shows it masked
   (<code>key=••••</code>); to change it, paste a whole new address. It's kept
-  on this phone and in Export but left out of setup links. Direct only
-  switches it off too.</p>
+  on this phone, in Export and in an encrypted file, but left out of setup
+  links. To put it on another device without typing it, use the encrypted
+  file under Backup. Direct only switches it off too.</p>
 
   <h3>Backup</h3>
   <textarea id="io" spellcheck="false" placeholder="Your config as JSON"></textarea>
@@ -476,6 +478,39 @@ body.busy .chips{filter:saturate(.3)}
   feeds into any other reader, or paste one in to bring feeds across. Importing
   adds to your list rather than replacing it, and skips feeds you already have.
   Folder names that match a category are kept; anything else lands in Other.</p>
+  <div class="btns" style="margin-top:14px">
+    <button class="btn" id="enc-save">Save encrypted file</button>
+    <button class="btn" id="enc-open">Open encrypted file</button>
+  </div>
+  <input type="file" id="enc-file" hidden>
+  <div class="editor" id="enc-box" style="margin-top:8px" hidden>
+    <div id="enc-pass-row">
+      <label for="enc-pass">Passphrase</label>
+      <input type="password" id="enc-pass" autocomplete="off" autocapitalize="off"
+             autocorrect="off" spellcheck="false">
+    </div>
+    <div id="enc-pass2-row">
+      <label for="enc-pass2">The same again</label>
+      <input type="password" id="enc-pass2" autocomplete="off" autocapitalize="off"
+             autocorrect="off" spellcheck="false">
+    </div>
+    <p class="enc-sum" id="enc-sum"></p>
+    <p class="err-msg" id="enc-err"></p>
+    <div class="btns">
+      <button class="btn" id="enc-cancel">Cancel</button>
+      <button class="btn primary" id="enc-go">Save file</button>
+    </div>
+  </div>
+  <p class="hint" id="enc-msg"></p>
+  <p class="hint">An <b>encrypted file</b> is the whole config &mdash; feeds,
+  settings and your own relay's key &mdash; locked with a passphrase you choose,
+  so it can go by AirDrop or sit in Files without giving anything away. Save it
+  here, AirDrop it, then on the other device tap <i>Open encrypted file</i> and
+  pick it with <i>Choose File</i>. It shows what it holds and replaces every
+  setting there only once you say so. Use three or four unrelated words: anyone
+  who gets the file can try passphrases as fast as their computer allows, and
+  the passphrase isn't kept anywhere, so a forgotten one can't be recovered.
+  Delete the file once it has done its job.</p>
   <h3>Diagnostics</h3>
   <button class="btn" id="open-log">Fetch log</button>
   <p class="hint" id="log-count"></p>
@@ -3171,7 +3206,11 @@ function showSheet(id, open) {
   // A change event only fires once the box loses focus, and leaving Settings
   // with the keyboard still up - by its close button, or for Feeds or the log -
   // need not take it away first.
-  if (id === "#settings" && !open) commitMuted();
+  if (id === "#settings" && !open) {
+    commitMuted();
+    encShow(null);       // the passphrase, and any file half-opened, go with it
+    encMsg("");
+  }
   const el_ = $(id);
   el_.classList.toggle("open", open);
   el_.setAttribute("aria-hidden", String(!open));
@@ -3675,13 +3714,239 @@ $("#opml-import").onclick = () => {
       + (incoming.length - added.length ? ", " + (incoming.length - added.length) + " already present" : ""));
   } catch (e) { alert(e.message); }
 };
+// A whole config arriving from outside - pasted into Import, or out of an
+// encrypted backup file - replaces this one, and everything showing the old
+// one is brought up to date, as adoptStoredConfig does for another tab's.
+// Until build 110 Import left Settings showing the config it had just
+// replaced: "Not set up" under a relay that was saved and switched on, until
+// Settings was closed and opened again. It also took any JSON at all, and
+// "{}" or a stray number came in as the default config - every feed gone,
+// without a word. A config has a feed list; anything else is refused.
+const isConfig = c => !!c && typeof c === "object" && !Array.isArray(c) && Array.isArray(c.feeds);
+function importConfig(c, said) {
+  if (!isConfig(c)) throw new Error("That isn't a News config: it has no feed list.");
+  cfg = normalise(migrate({ ...DEFAULTS, ...c }));
+  if (editing && !cfg.feeds.some(f => f.id === editing)) editing = null;
+  // The relays may be other ones now: a fresh start for the route memo and
+  // for your own relay, as changing either by hand does. This also saves.
+  ownRelayChanged();
+  pruneOrphans();
+  muteTyped = false;
+  render();
+  if (window.primeSides) window.primeSides();
+  if ($("#settings").classList.contains("open")) fillSettings();
+  showVer();
+  setStatus(said);
+}
+
 $("#io-import").onclick = () => {
+  let c;
+  try { c = JSON.parse($("#io").value); } catch { return alert("That isn't valid JSON."); }
+  try { importConfig(c, "Config imported"); } catch (e) { alert(e.message); }
+};
+
+// ---------- encrypted backup file ----------
+// The whole config - your own relay's key included - locked with a
+// passphrase, as a file that can go by AirDrop or sit in Files and give
+// nothing away. Export puts the key on screen and on the clipboard in plain
+// text, and the setup link leaves it out; this is how it reaches a second
+// device without being typed or seen on the way.
+//
+// WebCrypto only, so no dependency: PBKDF2-SHA256 at 600,000 rounds (OWASP's
+// figure for it) turns the passphrase into an AES-256-GCM key, with a fresh
+// salt and IV every save. GCM means a wrong passphrase and a damaged file both
+// fail outright rather than decrypting to rubbish. Outside the lock there is
+// only what opening it needs - format, rounds, salt, IV - not the date or the
+// feed count. The passphrase is never stored, and leaves the page as soon as
+// it has been used or Settings is closed.
+//
+// The passphrase is all a copied file has: anyone holding it can guess
+// offline as fast as their hardware allows. Hence a minimum length, and the
+// hint asking for several words.
+const BACKUP = { format: "news-backup", v: 1, kdf: "PBKDF2-SHA256", iter: 600000 };
+const MIN_PASS = 10;
+// Spreading a whole ciphertext into one fromCharCode call can pass the
+// engine's argument limit, so it goes in slices.
+const bytesB64 = u8 => {
+  let s = "";
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+const b64Bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+// NFC because the same passphrase typed on a Mac and on an iPhone can arrive
+// with an accented letter composed differently, and then the bytes differ.
+async function backupKey(pass, salt, iterations) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass.normalize("NFC")),
+    "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+
+async function sealBackup(pass) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv   = crypto.getRandomValues(new Uint8Array(12));
+  const key  = await backupKey(pass, salt, BACKUP.iter);
+  const body = new TextEncoder().encode(JSON.stringify({ saved: new Date().toISOString(), build: BUILD, cfg }));
+  const data = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, body));
+  return JSON.stringify({ ...BACKUP, salt: bytesB64(salt), iv: bytesB64(iv), data: bytesB64(data) }, null, 1);
+}
+
+// What a picked file is, before any passphrase is asked for. A file can claim
+// anything about itself, so the round count is bounded: a billion would hold
+// the phone for an hour before failing.
+function backupEnvelope(text) {
+  let e = null;
+  try { e = JSON.parse(text); } catch {}
+  if (isConfig(e)) throw new Error("That's a plain JSON export, not encrypted. Paste it into the box above and tap Import.");
+  if (!e || typeof e !== "object" || e.format !== BACKUP.format) throw new Error("That isn't a News backup file.");
+  if (e.v !== BACKUP.v || e.kdf !== BACKUP.kdf) throw new Error("That backup was saved by a newer build. Update the app here and try again.");
+  if (!Number.isInteger(e.iter) || e.iter < 1 || e.iter > 10000000) throw new Error("That backup file is damaged.");
+  try { return { iter: e.iter, salt: b64Bytes(e.salt), iv: b64Bytes(e.iv), data: b64Bytes(e.data) }; }
+  catch { throw new Error("That backup file is damaged."); }
+}
+
+async function openBackup(env, pass) {
+  let inner;
   try {
-    cfg = normalise(migrate({ ...DEFAULTS, ...JSON.parse($("#io").value) }));
-    $("#mute").value = cfg.muted.join("\n");
-    save(); pruneOrphans(); render();
-    setStatus("Config imported");
-  } catch { alert("That isn't valid JSON."); }
+    const key = await backupKey(pass, env.salt, env.iter);
+    const body = await crypto.subtle.decrypt({ name: "AES-GCM", iv: env.iv }, key, env.data);
+    inner = JSON.parse(new TextDecoder().decode(body));
+  } catch { throw new Error("Wrong passphrase, or the file is damaged."); }
+  if (!inner || !isConfig(inner.cfg)) throw new Error("That backup holds no feed list.");
+  return inner;
+}
+
+const localDate = () => {
+  const d = new Date(), p = n => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+};
+
+function downloadFile(name, text) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+// One box, three steps: the passphrase twice to save, once to open, then what
+// the file holds and whether to replace. null puts it away, and forgets the
+// passphrase and whatever file was open. encGen moves on with every step, so
+// a key still being derived when Settings is closed lands nowhere.
+const ENC_GO = { save: "Save file", open: "Unlock", confirm: "Replace settings" };
+let encMode = null, encEnv = null, encInner = null, encGen = 0;
+const encErr = t => { $("#enc-err").textContent = t || ""; };
+const encMsg = t => { $("#enc-msg").textContent = t || ""; };
+function encShow(mode) {
+  encMode = mode; encGen++;
+  const box = $("#enc-box"), go = $("#enc-go");
+  box.hidden = !mode;
+  box.className = mode === "confirm" ? "confirm" : "editor";
+  $("#enc-pass").value = $("#enc-pass2").value = "";
+  encErr("");
+  $("#enc-err").style.color = mode === "confirm" ? "var(--text)" : "";
+  if (mode !== "confirm") encInner = null;
+  if (!mode) { encEnv = null; return; }
+  $("#enc-pass-row").hidden = mode === "confirm";
+  $("#enc-pass2-row").hidden = mode !== "save";
+  $("#enc-sum").hidden = mode !== "confirm";
+  go.textContent = ENC_GO[mode];
+  go.className = "btn " + (mode === "confirm" ? "danger" : "primary");
+  go.disabled = false;
+  if (mode !== "confirm") $("#enc-pass").focus();
+  box.scrollIntoView({ block: "nearest" });
+}
+const encBusy = label => {
+  const go = $("#enc-go");
+  go.disabled = !!label;
+  go.textContent = label || ENC_GO[encMode] || "";
+};
+const encReady = () => {
+  if (window.crypto && crypto.subtle) return true;
+  encMsg("Encryption isn't available here: the app has to be opened over https, as GitHub Pages serves it.");
+  return false;
+};
+
+$("#enc-save").onclick = () => {
+  encMsg("");
+  if (encReady()) encShow("save");
+};
+$("#enc-open").onclick = () => {
+  encMsg("");
+  encShow(null);
+  if (!encReady()) return;
+  $("#enc-file").value = "";            // the same file picked twice still arrives
+  $("#enc-file").click();
+};
+$("#enc-file").onchange = async () => {
+  const f = $("#enc-file").files[0];
+  if (!f) return;
+  try {
+    if (f.size > 4e6) throw new Error("That file is too big to be a News backup.");
+    const env = backupEnvelope(await f.text());
+    encShow("open");
+    encEnv = env;
+  } catch (e) { encShow(null); encMsg(e.message); }
+};
+$("#enc-cancel").onclick = () => encShow(null);
+for (const id of ["#enc-pass", "#enc-pass2"]) $(id).addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); $("#enc-go").click(); }
+});
+
+$("#enc-go").onclick = async () => {
+  const gen = encGen;
+  if (encMode === "save") {
+    const pass = $("#enc-pass").value;
+    if ([...pass.normalize("NFC")].length < MIN_PASS)
+      return encErr("At least " + MIN_PASS + " characters. Three or four unrelated words are easy to type and hard to guess.");
+    if (pass !== $("#enc-pass2").value) return encErr("The two passphrases don't match.");
+    encBusy("Locking…");
+    let text;
+    try { text = await sealBackup(pass); }
+    catch (e) { if (gen === encGen) { encBusy(""); encErr("Couldn't lock it: " + ((e && e.message) || e)); } return; }
+    if (gen !== encGen) return;
+    const name = "news-backup-" + localDate() + ".json";
+    downloadFile(name, text);
+    encShow(null);
+    encMsg("Saved " + name + ": " + cfg.feeds.length + " feeds"
+      + (cfg.ownRelay ? " and your own relay with its key" : "")
+      + ", opened only by that passphrase. Once it's on the other device, delete it here.");
+    return;
+  }
+  if (encMode === "open") {
+    const pass = $("#enc-pass").value;
+    if (!pass) return encErr("Type the passphrase the file was saved with.");
+    encBusy("Unlocking…");
+    let inner;
+    try { inner = await openBackup(encEnv, pass); }
+    catch (e) { if (gen === encGen) { encBusy(""); encErr(e.message); } return; }
+    if (gen !== encGen) return;
+    encShow("confirm");
+    encInner = inner;
+    const c = inner.cfg, relay = ownPrefix(c.ownRelay), muted = mutedList(c.muted).length;
+    const when = new Date(inner.saved);
+    const build = String(inner.build || "").split(".").pop().slice(0, 12);
+    $("#enc-sum").textContent = "Saved "
+      + (isNaN(when) ? "at an unknown time" : when.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))
+      + (build ? " by build " + build : "") + ". "
+      + c.feeds.length + " feed" + (c.feeds.length === 1 ? "" : "s") + ", "
+      + muted + " muted word" + (muted === 1 ? "" : "s") + ", "
+      + (relay ? "your own relay (" + hostLabel(relay) + ", " + (c.ownRelayOn ? "on" : "off") + ")" : "no relay of your own")
+      + ".";
+    encErr("Replace every setting on this device with these? Feeds, sources switched off, muted words and relays all change.");
+    return;
+  }
+  if (encMode === "confirm" && encInner) {
+    try { importConfig(encInner.cfg, "Restored from an encrypted backup"); }
+    catch (e) { return encErr(e.message); }
+    encShow(null);
+    encMsg("Restored " + cfg.feeds.length + " feeds"
+      + (cfg.ownRelay ? " and your own relay: Test my relay checks it" : "")
+      + ". You can delete the file now.");
+  }
 };
 
 // A setup link is untrusted input - it could arrive from anyone - so it never
@@ -4266,7 +4531,7 @@ if ("serviceWorker" in navigator) {
     location.reload();
   });
 }
-const BUILD = "2026-11-26.109";
+const BUILD = "2026-12-11.110";
 // Full stamp stays in Settings (the only place it was ever findable before);
 // this is just enough to tell two builds apart at a glance without opening
 // a sheet - the trailing counter, not the date, since the date rarely

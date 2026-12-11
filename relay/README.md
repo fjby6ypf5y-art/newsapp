@@ -41,7 +41,10 @@ key in your browsing history, and possibly in iCloud. Use **Test my relay**.
 If you don't keep a copy of the key anywhere else and lose it (an app
 reinstall, a new phone), make a new one and replace `RELAY_KEY` with it. The
 old one stops working at once. **Export** in Settings does include it,
-because that is your complete backup.
+because that is your complete backup, in plain text. To get it onto another
+device without typing it, use **Save encrypted file** on the one that has it
+and **Open encrypted file** on the other: the same config, locked with a
+passphrase, so it can go by AirDrop without the key being readable on the way.
 
 ## Setting it up
 

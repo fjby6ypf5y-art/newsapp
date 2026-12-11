@@ -709,7 +709,10 @@ That's what the health dots are for. If one goes red, drop it and try another
 in the same category — that's why the library is deliberately over-stocked.
 - **Backup** — **Export** dumps your whole config as JSON. Mail it to yourself.
   **Import** pastes it back. This is your only backup; clearing Safari's
-  website data wipes the app's storage.
+  website data wipes the app's storage. Export is plain text, your own relay's
+  key included; **Save encrypted file** is the same config locked with a
+  passphrase, for carrying it to another device (see "Moving to another
+  device" below).
 
 ### Reading the heat map
 
@@ -885,9 +888,12 @@ public list, so it can be left set up and switched on only when it's needed:
   from the one person who could fix it. From 107 only the key is masked, a
   stored address is tidied at load, and **Test** shows the relay's own
   one-line reason ("url is not a URL", "wrong or missing key") rather than a
-  bare status code. It's in **Export** (your full backup) but
-  left out of **setup links**, which are made to be mailed and pasted. After a
-  reinstall from a setup link, paste the relay address in again.
+  bare status code. It's in **Export** (your full backup) and in an
+  **encrypted file**, but left out of **setup links**, which are made to be
+  mailed and pasted. After a reinstall from a setup link, paste the relay
+  address in again, or open an encrypted file. The encrypted file is the way to
+  get it onto a second device without typing the key or having it in plain text
+  on the way: see "Moving to another device".
 - **Direct only** overrides it, just as it overrides the public list.
 - What publishers get from it is deliberately thin: a Cloudflare IP address,
   one fixed generic desktop Safari User-Agent (not the phone's, which an
@@ -1173,8 +1179,71 @@ Anyone who has the link has your whole feed list in it — it is base64, not
 encryption. That is fine for a mail to yourself and not fine for a screenshot in
 a group chat.
 
-The JSON export and OPML export in the same section are the other two routes:
-JSON is the complete config, OPML moves your feeds to any other reader.
+The JSON export, the encrypted file and the OPML export in the same section are
+the other routes: JSON is the complete config in plain text, the encrypted file
+is the same thing behind a passphrase, and OPML moves your feeds to any other
+reader.
+
+### Moving to another device
+
+Your own relay's key was set up on one device and has to reach the other. The
+setup link leaves it out on purpose, Export shows it in plain text, and nobody
+wants to type it on a phone. **Settings → Backup → Save encrypted file** asks
+for a passphrase twice and downloads `news-backup-<date>.json`: the whole
+config, key included, locked. AirDrop it to the phone (it lands in Files, or
+iOS asks where to keep it), then in the Home Screen app **Open encrypted file →
+Choose File**, pick it, and type the passphrase. It says what it holds — when it
+was saved and by which build, how many feeds and muted words, and your relay by
+host and whether it's on — and changes nothing until you tap **Replace
+settings**. Then delete the file on both devices.
+
+Opening one **replaces** everything in Settings on that device, as Import does:
+feeds, sources switched off, muted words, the relay list and your own relay.
+Stories cached for feeds that aren't in the file are dropped. It is a copy of
+one device's setup, not a merge of two.
+
+How it's locked, and what that is worth:
+
+- WebCrypto only, so no dependency: **PBKDF2-SHA256 at 600,000 rounds**
+  (OWASP's current figure for it) turns the passphrase into an **AES-256-GCM**
+  key, with a fresh random salt and IV every save. GCM means a wrong passphrase
+  and a damaged file both fail outright rather than decrypting to rubbish, and
+  the app can't tell those two apart, so it says "wrong passphrase, or the file
+  is damaged".
+- Outside the lock there is only what is needed to open it: the format name,
+  the round count, the salt and the IV. Not the date, not the feed count.
+  `tests/testbackup.mjs` checks that no key, relay host, feed or muted word is
+  readable in the file, and decrypts it with Node's own WebCrypto to show the
+  format is what it says.
+- **The passphrase is all that protects a copied file.** Anyone holding it can
+  guess offline as fast as their hardware allows; the rounds slow each guess,
+  they don't stop a guessable passphrase. Ten characters is the minimum the app
+  takes; three or four unrelated words are easy to type on a phone and far
+  stronger. It's never stored, and it's cleared from the page once used or when
+  Settings is closed, so a forgotten one can't be recovered: save a new file.
+- The passphrase is compared in Unicode NFC, because the same accented letter
+  typed on a Mac and on an iPhone can arrive composed differently.
+- A file is only trusted as far as it proves itself. It must decrypt under your
+  passphrase, it must hold a feed list, a claimed round count above ten million
+  is refused (a billion would hold the phone for an hour before failing), and a
+  plain JSON export picked by mistake is pointed at the Import box rather than
+  asked for a passphrase it doesn't have.
+
+The file picker has no `accept` filter. A filter is tidier, but whether iOS
+matches an AirDropped `.json` against it can't be tried from here, and a file
+greyed out in the picker is a dead end with no explanation. Without one, iOS
+first offers Photo Library / Take Photo / Choose File; Choose File is the one.
+Saving a file *from* the phone has not been tried on the device either: the
+download path is the desktop's, which is what this was made for.
+
+Until build 110 the Import box had two faults this shares code with, both
+fixed. Import left Settings showing the config it had just replaced — the relay
+box still said "Not set up" under a relay that was saved and switched on, until
+Settings was closed and opened again. And it took any JSON at all: `{}` or a
+stray number came in as the default config, every feed gone without a word. A
+config now has to have a feed list, and Settings, the route memo and your own
+relay's bench are brought up to date the moment one arrives, as they are when
+another tab changes the config.
 
 ## Privacy and security
 
